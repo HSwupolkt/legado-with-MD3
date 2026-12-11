@@ -54,7 +54,12 @@ jobs:
       - name: Collect APK
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/app/core/debug/*.apk out/legado-3.26.34-searchfix.apk
+          APK_DIR=app/build/outputs/apk/appCore/debug
+          find "$APK_DIR" -name '*.apk' -print
+          APK=$(find "$APK_DIR" -name '*universal*.apk' | head -n 1)
+          if [ -z "$APK" ]; then APK=$(find "$APK_DIR" -name '*.apk' | head -n 1); fi
+          test -n "$APK"
+          cp "$APK" out/legado-3.26.34-searchfix.apk
           ls -lh out
 
       - name: Upload artifact
