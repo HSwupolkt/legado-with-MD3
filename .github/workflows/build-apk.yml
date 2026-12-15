@@ -13,7 +13,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 150
     steps:
       - name: Checkout 3.26.34 source
         uses: actions/checkout@v4
@@ -45,8 +45,23 @@ jobs:
           git show FETCH_HEAD:ci/search-oom-fix.patch.gz.b64 | base64 -d | gunzip > /tmp/search-oom-fix.patch
           git apply --3way /tmp/search-oom-fix.patch
 
+      - name: Apply book source bulk export/import patch
+        run: |
+          git fetch origin main --depth=1
+          for part in 00 01 02 03; do
+            git show "FETCH_HEAD:ci/book-source-bulk-fix/part-$part"
+          done | base64 -d | gunzip > /tmp/book-source-bulk-fix.patch
+          echo "d12a75b82f368771f531fd31ebc4996a4d0f9d4bc470627503d930f8c49a7e67  /tmp/book-source-bulk-fix.patch" | sha256sum -c -
+          git apply --3way /tmp/book-source-bulk-fix.patch
+
       - name: Build UI fork dependencies
         run: python3 scripts/prepare-ui-forks.py
+
+      - name: Run book source export/import unit tests
+        run: |
+          ./gradlew :app:testAppCoreDebugUnitTest --no-daemon --stacktrace \
+            --tests 'io.legado.app.help.source.BookSourceExportTest' \
+            --tests 'io.legado.app.ui.book.source.manage.BookSourceImportStatusTest'
 
       - name: Build APK
         run: ./gradlew :app:assembleAppCoreDebug --no-daemon --stacktrace
@@ -59,23 +74,25 @@ jobs:
           APK=$(find "$APK_DIR" -name '*universal*.apk' | head -n 1)
           if [ -z "$APK" ]; then APK=$(find "$APK_DIR" -name '*.apk' | head -n 1); fi
           test -n "$APK"
-          cp "$APK" out/legado-3.26.34-searchfix.apk
+          cp "$APK" out/legado-3.26.34-sourcefix.apk
           ls -lh out
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: legado-3.26.34-searchfix
-          path: out/legado-3.26.34-searchfix.apk
+          name: legado-3.26.34-sourcefix
+          path: out/legado-3.26.34-sourcefix.apk
           retention-days: 14
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: Legado 3.26.34 search fix #${{ github.run_number }}
+          name: Legado 3.26.34 fixes #${{ github.run_number }}
           body: |
-            Debug APK: search OOM fix + optional "block verification during search" setting.
-          files: out/legado-3.26.34-searchfix.apk
+            Debug APK with:
+            - search OOM fix + optional "block verification during search" setting
+            - book source bulk export/import fix (20000+ sources: streamed export, file upload, lightweight import)
+          files: out/legado-3.26.34-sourcefix.apk
           prerelease: true
           token: ${{ secrets.GITHUB_TOKEN }}
