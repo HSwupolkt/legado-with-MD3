@@ -27,6 +27,7 @@ import io.legado.app.help.book.ContentProcessor
 import io.legado.app.help.http.decompressed
 import io.legado.app.help.http.newCallResponseBody
 import io.legado.app.help.http.okHttpClient
+import io.legado.app.help.source.BookSourceExport
 import io.legado.app.help.source.SourceHelp
 import io.legado.app.ui.widget.components.importComponents.BaseImportUiState
 import io.legado.app.ui.widget.components.importComponents.ImportItemWrapper
@@ -37,6 +38,7 @@ import io.legado.app.utils.inputStream
 import io.legado.app.utils.isAbsUrl
 import io.legado.app.utils.isUri
 import io.legado.app.utils.splitNotBlank
+import java.io.File
 import java.io.Reader
 import java.io.StringReader
 import kotlinx.collections.immutable.toImmutableList
@@ -69,6 +71,17 @@ class BookSourceViewModel(
         const val FILTER_ENABLED_EXPLORE = "@enabledExplore"
         const val FILTER_DISABLED_EXPLORE = "@disabledExplore"
         const val PREFIX_GROUP = "group:"
+
+        /**
+         * 导入预览里回填旧实体的上限。
+         *
+         * 少量导入时直接带上旧实体，编辑对比最方便；两万条时再复制一份旧实体就是白占几十 MB，
+         * 这时预览不再回填，保存阶段按批现查（见 [saveImportedSources]）。
+         */
+        private const val IMPORT_OLD_DATA_LIMIT = 2000
+
+        /** 入库时每批多少条：批越大越快，但一批的实体副本也会同时驻留，[SAVE_BATCH] 条是折中。 */
+        private const val SAVE_BATCH = 500
     }
 
     private val searchKey = MutableStateFlow("")
@@ -490,24 +503,31 @@ class BookSourceViewModel(
                         parseImportSources(reader)
                     }
                 }
-                val existingSources = if (sources.size <= 1) {
-                    sources.associate { it.bookSourceUrl to repository.getBookSource(it.bookSourceUrl) }
+                // 比对只需要「这条 url 在库里吗、旧记录的更新时间是多少」，因此只查两列。
+                // 以前这里直接 repository.getAll()，两万条书源的旧实体要再占几十 MB，
+                // 大包导入在预览阶段就 OOM。
+                val stamps = repository.getAllStamps()
+                    .associate { it.bookSourceUrl to it.lastUpdateTime }
+                // 少量导入时回填旧实体，编辑对比最方便；上万条时回填等于把旧数据再复制一份，
+                // 预览就不再带旧实体，保存阶段按批现查。
+                val oldSources = if (sources.size <= IMPORT_OLD_DATA_LIMIT) {
+                    repository.getByUrls(sources.map { it.bookSourceUrl })
+                        .associateBy { it.bookSourceUrl }
                 } else {
-                    repository.getAll().associateBy { it.bookSourceUrl }
+                    emptyMap<String, BookSource>()
                 }
                 val settings = otherSettingsGateway.currentSettings
                 BaseImportUiState.Success(
-                    source = input,
+                    // 整份原文可能是几十 MB，留在 UI 状态里纯属浪费；只需要一个能区分本次导入的标识。
+                    source = input.toImportToken(),
                     items = sources.map { source ->
-                        val old = existingSources[source.bookSourceUrl]
-                        val status = when {
-                            old == null -> ImportStatus.New
-                            source.lastUpdateTime > old.lastUpdateTime -> ImportStatus.Update
-                            else -> ImportStatus.Existing
-                        }
+                        val status = bookSourceImportStatus(
+                            newLastUpdateTime = source.lastUpdateTime,
+                            oldLastUpdateTime = stamps[source.bookSourceUrl],
+                        )
                         ImportItemWrapper(
                             data = source,
-                            oldData = old,
+                            oldData = oldSources[source.bookSourceUrl],
                             isSelected = status != ImportStatus.Existing,
                             status = status,
                         )
@@ -594,50 +614,75 @@ class BookSourceViewModel(
     private fun saveImportedSources() {
         val state = importState.value as? BaseImportUiState.Success<BookSource> ?: return
         launch {
-            val sources = state.items.filter { it.isSelected }.map { wrapper ->
-                wrapper.data.copy().apply {
-                    wrapper.oldData?.let { old ->
-                        if (state.keepOriginalName) bookSourceName = old.bookSourceName
-                        if (state.keepOriginalGroup) bookSourceGroup = old.bookSourceGroup
-                        if (state.keepOriginalEnable) {
-                            enabled = old.enabled
-                            enabledExplore = old.enabledExplore
+            // 分批入库：两万条书源一次性 copy 再 insert，会同时持有「导入数据 + 整份副本」两份实体。
+            // 分批之后每批的临时对象都能及时回收，配合上面的轻量比对，内存占用与条数基本无关。
+            val selected = state.items.filter { it.isSelected }.map { it.data }
+            var imported = 0
+            selected.chunked(SAVE_BATCH).forEach { batch ->
+                // 旧数据在这里现查：预览阶段可能为了省内存没有回填 oldData，
+                // 保存时按当前列表分片查询，既补齐「保留原名/分组/启用」需要的旧值，也不会一次读整表。
+                val olds = repository.getByUrls(batch.map { it.bookSourceUrl })
+                    .associateBy { it.bookSourceUrl }
+                val sources = batch.map { source ->
+                    source.copy().apply {
+                        olds[source.bookSourceUrl]?.let { old ->
+                            if (state.keepOriginalName) bookSourceName = old.bookSourceName
+                            if (state.keepOriginalGroup) bookSourceGroup = old.bookSourceGroup
+                            if (state.keepOriginalEnable) {
+                                enabled = old.enabled
+                                enabledExplore = old.enabledExplore
+                            }
+                            customOrder = old.customOrder
                         }
-                        customOrder = old.customOrder
-                    }
-                    state.customGroup?.let { group ->
-                        bookSourceGroup = if (state.isAddGroup) {
-                            linkedSetOf<String>().apply {
-                                bookSourceGroup?.splitNotBlank(AppPattern.splitGroupRegex)
-                                    ?.let(::addAll)
-                                add(group)
-                            }.joinToString(",")
-                        } else group
+                        state.customGroup?.let { group ->
+                            bookSourceGroup = if (state.isAddGroup) {
+                                linkedSetOf<String>().apply {
+                                    bookSourceGroup?.splitNotBlank(AppPattern.splitGroupRegex)
+                                        ?.let(::addAll)
+                                    add(group)
+                                }.joinToString(",")
+                            } else group
+                        }
                     }
                 }
+                // 排序号整理留到全部入库后统一做一次：每批都做等于几十次全表扫描。
+                imported += SourceHelp.insertBookSources(sources, adjustOrder = false)
             }
-            SourceHelp.insertBookSource(*sources.toTypedArray())
+            // 只在排序号确实异常时才会重排全表，放到后台跑，不拖慢「导入完成」的提示。
+            viewModelScope.launch(Dispatchers.IO) { SourceHelp.adjustSortNumber() }
             ContentProcessor.upReplaceRules()
             importState.value = BaseImportUiState.Idle
             _effects.tryEmit(BookSourceEffect.ImportFinished)
             _effects.tryEmit(
                 BookSourceEffect.ShowSnackbar(
-                    application.getString(io.legado.app.R.string.book_source_import_success)
+                    application.getString(
+                        io.legado.app.R.string.book_source_import_success_count,
+                        imported,
+                    )
                 )
             )
         }
     }
 
     private fun exportSources(uri: Uri, ids: Set<String>) = launch {
+        var exported = 0
         runCatching {
-            val selected = repository.getAll().filter { ids.isEmpty() || it.bookSourceUrl in ids }
-            application.contentResolver.openOutputStream(uri)?.bufferedWriter()
-                ?.use { it.write(GSON.toJson(selected)) }
+            // 边读边写：整表一次性 GSON.toJson 会在内存里先拼出几十 MB 的字符串，
+            // 两万条书源时低内存设备直接 OOM，失败提示就是用户看到的「导出报错」。
+            val output = application.contentResolver.openOutputStream(uri)
                 ?: error(application.getString(io.legado.app.R.string.book_source_export_open_failed))
+            try {
+                exported = BookSourceExport.writeTo(output, exportPageProvider(ids))
+            } finally {
+                runCatching { output.close() }
+            }
         }.onSuccess {
             _effects.tryEmit(
                 BookSourceEffect.ShowSnackbar(
-                    application.getString(io.legado.app.R.string.export_success)
+                    application.getString(
+                        io.legado.app.R.string.book_source_export_success_count,
+                        exported,
+                    )
                 )
             )
         }.onFailure {
@@ -645,7 +690,9 @@ class BookSourceViewModel(
                 BookSourceEffect.ShowSnackbar(
                     application.getString(
                         io.legado.app.R.string.book_source_export_failed,
-                        it.localizedMessage.orEmpty(),
+                        // OOM 之类的错误 localizedMessage 是 null，只显示「导出失败：」等于没说，
+                        // 退回 toString 至少能看到异常类型。
+                        it.localizedMessage ?: it.toString(),
                     )
                 )
             )
@@ -654,16 +701,27 @@ class BookSourceViewModel(
 
     private fun uploadSources(ids: Set<String>) = launch {
         runCatching {
-            val selected = repository.getAll().filter { ids.isEmpty() || it.bookSourceUrl in ids }
-            uploadRepository.upload(
-                fileName = "bookSource.json",
-                file = GSON.toJson(selected),
-                contentType = "application/json",
-            )
-        }.onSuccess { url ->
+            // 上传同样不能拿整份字符串当请求体：String → ByteArray 会再复制一份。
+            // 先流式写到缓存文件，交给 OkHttp 以文件形式分块发送，内存占用和条数无关。
+            val tempFile = File(application.cacheDir, "bookSource-upload.json")
+            try {
+                val count = BookSourceExport.writeTo(tempFile, exportPageProvider(ids))
+                uploadRepository.upload(
+                    fileName = "bookSource.json",
+                    file = tempFile,
+                    contentType = "application/json",
+                ) to count
+            } finally {
+                runCatching { tempFile.delete() }
+            }
+        }.onSuccess { (url, count) ->
             _effects.tryEmit(
                 BookSourceEffect.ShowSnackbar(
-                    message = application.getString(io.legado.app.R.string.book_source_upload_success, url),
+                    message = application.getString(
+                        io.legado.app.R.string.book_source_upload_success_count,
+                        count,
+                        url,
+                    ),
                     actionLabel = application.getString(io.legado.app.R.string.copy_url),
                     url = url,
                 )
@@ -673,10 +731,38 @@ class BookSourceViewModel(
                 BookSourceEffect.ShowSnackbar(
                     application.getString(
                         io.legado.app.R.string.book_source_upload_failed,
-                        it.localizedMessage.orEmpty(),
+                        it.localizedMessage ?: it.toString(),
                     )
                 )
             )
+        }
+    }
+
+    /**
+     * 导出的数据源：每次调用返回下一页，返回空列表表示没有更多。
+     *
+     * [ids] 为空表示整表导出，按 offset 分页；否则把选中的 url 分片批量查询，
+     * 避免一条 `in (...)` 塞进两万个变量（SQLite 上限 999）。
+     */
+    private fun exportPageProvider(ids: Set<String>): suspend () -> List<BookSource> {
+        if (ids.isEmpty()) {
+            var offset = 0
+            return {
+                repository.getPage(BookSourceExport.PAGE_SIZE, offset).also { offset += it.size }
+            }
+        }
+        val batches = ids.toList().chunked(BookSourceRepository.IN_QUERY_CHUNK)
+        var batchIndex = 0
+        val pending = ArrayDeque<BookSource>()
+        return {
+            while (pending.isEmpty() && batchIndex < batches.size) {
+                pending.addAll(repository.getByUrls(batches[batchIndex++]))
+            }
+            buildList {
+                while (pending.isNotEmpty() && size < BookSourceExport.PAGE_SIZE) {
+                    add(pending.removeFirst())
+                }
+            }
         }
     }
 
@@ -751,6 +837,29 @@ private fun readSourceObject(jsonReader: JsonReader): BookSourceImportDocument {
         }
     )
 }
+
+/**
+ * 导入条目相对库里的旧记录是什么状态。
+ *
+ * 抽成纯函数是为了能单测：大批量导入的判定口径必须和以前一致——
+ * 没有旧记录算新增，更新时间更晚算更新，其余算已有。
+ */
+internal fun bookSourceImportStatus(
+    newLastUpdateTime: Long,
+    oldLastUpdateTime: Long?,
+): ImportStatus = when {
+    oldLastUpdateTime == null -> ImportStatus.New
+    newLastUpdateTime > oldLastUpdateTime -> ImportStatus.Update
+    else -> ImportStatus.Existing
+}
+
+/**
+ * 导入状态里保存的「来源标识」。
+ *
+ * 两万条书源的原文是几十 MB，留在界面状态里等于白占一份内存；
+ * 界面只把它当作「这是不是同一次导入」的 key，用长度加哈希足够区分。
+ */
+internal fun String.toImportToken(): String = "${length}:${hashCode()}"
 
 internal fun reorderBookSources(
     stored: List<BookSourcePart>,

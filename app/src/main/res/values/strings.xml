@@ -486,11 +486,14 @@
     <string name="book_source_check_item_cancelled">Check cancelled</string>
     <string name="book_source_check_default_keyword">My</string>
     <string name="book_source_import_success">Import completed</string>
+    <string name="book_source_import_success_count">Import completed: %1$d source(s)</string>
     <string name="book_source_import_failed">Import failed</string>
     <string name="book_source_invalid_source">Not a book source</string>
     <string name="book_source_export_open_failed">Unable to open export file</string>
     <string name="book_source_export_failed">Export failed: %1$s</string>
+    <string name="book_source_export_success_count">Export completed: %1$d source(s)</string>
     <string name="book_source_upload_success">Upload completed: %1$s</string>
+    <string name="book_source_upload_success_count">Upload completed: %1$d source(s), link: %2$s</string>
     <string name="book_source_upload_failed">Upload failed: %1$s</string>
     <string name="progress_show">%1$s      Progress %2$d/%3$d</string>
     <string name="tts_fix">Please install and select Chinese TTS!</string>
@@ -1545,6 +1548,8 @@
     <string name="block_source_browser">Block Sources from Opening the Built-in Browser</string>
     <string name="block_source_browser_summary">When enabled, sources cannot open the built-in browser through java.startBrowser, and calls that wait for the page result will fail</string>
     <string name="block_source_browser_error">Blocked: sources are not allowed to open the built-in browser</string>
+    <string name="skip_verification_during_search">Skip verification during search</string>
+    <string name="skip_verification_during_search_summary">When enabled, search skips image or web verification and continues with other sources; when disabled, verification can still pop up during search</string>
     <string name="source_tab_list">List</string>
     <string name="source_tab_web_view">Web view</string>
     <string name="source_tab_start">Startup</string>

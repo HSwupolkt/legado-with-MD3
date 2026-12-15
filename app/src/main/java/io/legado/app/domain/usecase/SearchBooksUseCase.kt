@@ -2,19 +2,15 @@ package io.legado.app.domain.usecase
 
 import io.legado.app.constant.AppLog
 import io.legado.app.data.entities.BookSource
-import io.legado.app.data.entities.BookSourcePart
 import io.legado.app.data.entities.SearchBook
 import io.legado.app.domain.gateway.BookSearchGateway
 import io.legado.app.domain.model.BookSearchScope
 import io.legado.app.domain.model.MatchMode
 import io.legado.app.exception.NoStackTraceException
+import io.legado.app.help.search.SearchGuard
 import io.legado.app.model.webBook.WebBook
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -86,102 +82,143 @@ class SearchBooksUseCase(
             throw NoStackTraceException("启用书源为空")
         }
 
-        val searchableSources = coroutineScope {
-            sourceParts.map { part ->
-                async(Dispatchers.IO) {
-                    val source = gateway.getBookSource(part.bookSourceUrl) ?: return@async null
-                    if (source.searchUrl.isNullOrBlank()) {
-                        return@async null
-                    }
-                    if (request.types != null && !request.types.contains(source.bookSourceType)) {
-                        return@async null
-                    }
-                    SearchableSource(part, source)
-                }
-            }.awaitAll().filterNotNull()
-        }
-        if (searchableSources.isEmpty()) {
-            throw NoStackTraceException("可搜索书源为空")
-        }
+        val totalSources = sourceParts.size
+        val concurrency = SearchGuard.effectiveConcurrency(request.concurrency, totalSources)
+        AppLog.putDebug("搜索并发 $concurrency（设置 ${request.concurrency}，书源 $totalSources）")
 
         val merger = SearchResultMerger(keyword, request.matchMode)
-        val concurrency = request.concurrency.coerceAtLeast(1)
         var hasMore = false
         var processedSources = 0
         var failedSources = 0
+        var succeededSources = 0
+        var skippedSources = 0
         var firstFailureMessage: String? = null
+        var lastProgressTime = 0L
+        val pendingBooks = ArrayList<SearchBook>(SearchGuard.SAVE_BATCH_SIZE)
+        val pendingUpserts = ArrayList<SearchBook>()
+        val pendingRemovedUrls = LinkedHashSet<String>()
 
         emit(SearchRunEvent.Started)
-
-        searchableSources.asFlow()
-            .flatMapMerge(concurrency) { searchableSource ->
-                flow {
-                    control.awaitResumed()
-                    emit(searchSource(searchableSource, keyword, request.page, request.matchMode))
-                }.flowOn(Dispatchers.IO)
-            }
-            .collect { result ->
-                currentCoroutineContext().ensureActive()
-                processedSources++
-                when (result) {
-                    is SourceSearchResult.Found -> {
-                        result.books.forEach { it.releaseHtmlData() }
-                        hasMore = hasMore || (result.supportsNextPage && result.books.isNotEmpty())
-                        if (result.books.isNotEmpty()) {
-                            gateway.saveSearchBooks(result.books)
+        SearchGuard.enterSearch()
+        try {
+            sourceParts.asFlow()
+                .flatMapMerge(concurrency) { part ->
+                    flow {
+                        control.awaitResumed()
+                        val source = gateway.getBookSource(part.bookSourceUrl)
+                        if (source == null || source.searchUrl.isNullOrBlank() ||
+                            (request.types != null && !request.types.contains(source.bookSourceType))
+                        ) {
+                            emit(SourceSearchResult.Skipped)
+                        } else {
+                            emit(searchSource(source, keyword, request.page, request.matchMode))
                         }
-                        val change = merger.merge(result.books)
-                        emit(
-                            SearchRunEvent.Progress(
-                                upsertBooks = change.upsertBooks,
-                                removedBookUrls = change.removedBookUrls,
-                                resultCount = merger.count,
-                                processedSources = processedSources,
-                                totalSources = searchableSources.size,
-                            )
-                        )
+                    }.flowOn(Dispatchers.IO)
+                }
+                .collect { result ->
+                    currentCoroutineContext().ensureActive()
+                    processedSources++
+                    when (result) {
+                        is SourceSearchResult.Found -> {
+                            succeededSources++
+                            result.books.forEach { it.releaseHtmlData() }
+                            hasMore = hasMore || (result.supportsNextPage && result.books.isNotEmpty())
+                            if (result.books.isNotEmpty()) {
+                                pendingBooks.addAll(result.books)
+                                if (pendingBooks.size >= SearchGuard.SAVE_BATCH_SIZE) {
+                                    gateway.saveSearchBooks(pendingBooks.toList())
+                                    pendingBooks.clear()
+                                }
+                                val change = merger.merge(result.books)
+                                pendingUpserts.addAll(change.upsertBooks)
+                                pendingRemovedUrls.addAll(change.removedBookUrls)
+                            }
+                        }
+
+                        is SourceSearchResult.Failed -> {
+                            failedSources++
+                            if (firstFailureMessage.isNullOrBlank()) {
+                                firstFailureMessage = result.throwable.localizedMessage
+                            }
+                            // 2 万书源同时失败时，逐个打印堆栈会产生大量临时字符串，
+                            // 既拖慢搜索也会把堆推向 OOM；只保留前 20 个和每 100 个采样。
+                            if (failedSources <= 20 || failedSources % 100 == 0) {
+                                AppLog.put(
+                                    "书源搜索出错\n${result.throwable.localizedMessage}",
+                                    result.throwable,
+                                )
+                            }
+                        }
+
+                        SourceSearchResult.Skipped -> skippedSources++
                     }
 
-                    is SourceSearchResult.Failed -> {
-                        failedSources++
-                        if (firstFailureMessage.isNullOrBlank()) {
-                            firstFailureMessage = result.throwable.localizedMessage
+                    val now = System.currentTimeMillis()
+                    val shouldEmit = processedSources >= totalSources ||
+                        processedSources <= 1 ||
+                        pendingUpserts.size >= SearchGuard.PROGRESS_MAX_PENDING_BOOKS ||
+                        now - lastProgressTime >= SearchGuard.PROGRESS_INTERVAL_MS
+                    if (shouldEmit) {
+                        if (pendingBooks.isNotEmpty()) {
+                            gateway.saveSearchBooks(pendingBooks.toList())
+                            pendingBooks.clear()
                         }
-                        AppLog.put("书源搜索出错\n${result.throwable.localizedMessage}", result.throwable)
                         emit(
                             SearchRunEvent.Progress(
-                                upsertBooks = emptyList(),
-                                removedBookUrls = emptyList(),
+                                upsertBooks = pendingUpserts.toList(),
+                                removedBookUrls = pendingRemovedUrls.toList(),
                                 resultCount = merger.count,
                                 processedSources = processedSources,
-                                totalSources = searchableSources.size,
+                                totalSources = totalSources,
                             )
                         )
+                        pendingUpserts.clear()
+                        pendingRemovedUrls.clear()
+                        lastProgressTime = now
                     }
                 }
+
+            if (pendingBooks.isNotEmpty()) {
+                gateway.saveSearchBooks(pendingBooks.toList())
+                pendingBooks.clear()
             }
 
-        if (merger.count == 0 && failedSources == searchableSources.size) {
-            val error = firstFailureMessage?.takeIf { it.isNotBlank() } ?: "全部书源搜索失败"
-            throw NoStackTraceException(error)
-        }
+            if (failedSources > 20) {
+                AppLog.put(
+                    "搜索结束：共 $failedSources 个书源失败，首个错误：" +
+                        (firstFailureMessage ?: "未知")
+                )
+            }
 
-        emit(
-            SearchRunEvent.Finished(
-                isEmpty = merger.count == 0,
-                hasMore = hasMore && !merger.resultLimitReached,
+            if (merger.count == 0 && succeededSources == 0) {
+                val error = when {
+                    failedSources > 0 -> firstFailureMessage?.takeIf { it.isNotBlank() }
+                        ?: "全部书源搜索失败"
+
+                    skippedSources > 0 -> "可搜索书源为空"
+                    else -> "全部书源搜索失败"
+                }
+                throw NoStackTraceException(error)
+            }
+
+            emit(
+                SearchRunEvent.Finished(
+                    isEmpty = merger.count == 0,
+                    hasMore = hasMore && !merger.resultLimitReached,
+                )
             )
-        )
+        } finally {
+            SearchGuard.exitSearch()
+        }
     }.flowOn(Dispatchers.IO)
 
     private suspend fun searchSource(
-        searchableSource: SearchableSource,
+        source: BookSource,
         keyword: String,
         page: Int,
         matchMode: MatchMode,
     ): SourceSearchResult {
         return try {
-            val source = searchableSource.source
             val supportsSearchPage = source.supportsSearchPage()
             if (page > 1 && !supportsSearchPage) {
                 return SourceSearchResult.Found(emptyList())
@@ -206,13 +243,9 @@ class SearchBooksUseCase(
         }
     }
 
-
-
-    private data class SearchableSource(
-        val part: BookSourcePart,
-        val source: BookSource,
-    )
     private sealed interface SourceSearchResult {
+        data object Skipped : SourceSearchResult
+
         data class Found(
             val books: List<SearchBook>,
             val supportsNextPage: Boolean = false,
@@ -246,7 +279,7 @@ class SearchBooksUseCase(
         suspend fun merge(newBooks: List<SearchBook>): SearchBookChange {
             if (newBooks.isEmpty()) return SearchBookChange()
 
-            val upsertBooks = arrayListOf<SearchBook>()
+            val upsertBooks = linkedMapOf<String, SearchBook>()
             val removedBookUrls = linkedSetOf<String>()
             val touchedBuckets = linkedSetOf<LinkedHashMap<SearchBookKey, SearchBook>>()
             newBooks.forEach { newBook ->
@@ -257,7 +290,7 @@ class SearchBooksUseCase(
                     val existingBook = existingEntry?.value
                     if (existingBook != null) {
                         existingBook.addOrigin(newBook.origin)
-                        upsertBooks.add(existingBook)
+                        upsertBooks[existingBook.bookUrl] = existingBook
                         val existingBucket = findBucket(existingKey)
                         if (existingBucket != null) {
                             touchedBuckets.add(existingBucket)
@@ -271,23 +304,23 @@ class SearchBooksUseCase(
                 if (currentBook == null) {
                     bucket[key] = newBook
                     bookUrlIndex[newBook.bookUrl] = key
-                    upsertBooks.add(newBook)
+                    upsertBooks[newBook.bookUrl] = newBook
                 } else {
                     currentBook.addOrigin(newBook.origin)
-                    upsertBooks.add(currentBook)
+                    upsertBooks[currentBook.bookUrl] = currentBook
                 }
                 touchedBuckets.add(bucket)
                 trimSearchBooks()?.let { removed ->
                     removedBookUrls.add(removed.bookUrl)
                     bookUrlIndex.remove(removed.bookUrl)
-                    upsertBooks.removeAll { it.bookUrl == removed.bookUrl }
+                    upsertBooks.remove(removed.bookUrl)
                 }
             }
             // Re-sort touched buckets by origins.size descending
             touchedBuckets.forEach { bucket ->
                 sortBucket(bucket)
             }
-            return SearchBookChange(upsertBooks, removedBookUrls.toList())
+            return SearchBookChange(upsertBooks.values.toList(), removedBookUrls.toList())
         }
 
         /**

@@ -7,6 +7,7 @@ import io.legado.app.domain.gateway.OtherSettingsGateway
 import io.legado.app.exception.NoStackTraceException
 import io.legado.app.help.CacheManager
 import io.legado.app.help.IntentData
+import io.legado.app.help.search.SearchGuard
 import io.legado.app.ui.association.VerificationCodeActivity
 import io.legado.app.ui.main.MainActivity
 import io.legado.app.utils.isMainThread
@@ -22,6 +23,8 @@ import kotlin.time.Duration.Companion.minutes
  */
 object SourceVerificationHelp {
 
+    private const val VERIFICATION_WAIT_TIMEOUT_MS = 120_000L
+
     private val waitTime = 1.minutes.inWholeNanoseconds
 
     private val otherSettingsGateway by lazy {
@@ -30,6 +33,13 @@ object SourceVerificationHelp {
 
     private val isBrowserBlocked: Boolean
         get() = otherSettingsGateway.currentSettings.blockSourceBrowser
+
+    /**
+     * 搜索期间是否跳过验证码。由「其他设置 - 搜索期间屏蔽验证码」控制，默认开启。
+     */
+    fun shouldSkipVerification(): Boolean =
+        SearchGuard.isSearching &&
+            otherSettingsGateway.currentSettings.skipVerificationDuringSearch
 
     private fun notifyBrowserBlocked(source: BaseSource) {
         AppLog.putDebug("已阻止书源「${source.getTag()}」打开内置浏览器")
@@ -58,6 +68,10 @@ object SourceVerificationHelp {
             ?: throw NoStackTraceException("getVerificationResult parameter source cannot be null")
         require(url.length < 64 * 1024) { "getVerificationResult parameter url too long" }
         check(!isMainThread) { "getVerificationResult must be called on a background thread" }
+        if (shouldSkipVerification()) {
+            AppLog.putDebug("搜索期间已跳过书源「${source.getTag()}」的验证码")
+            throw NoStackTraceException("搜索期间已跳过验证码")
+        }
         if (useBrowser && isBrowserBlocked) {
             notifyBrowserBlocked(source)
             throw NoStackTraceException(appCtx.getString(R.string.block_source_browser_error))
@@ -78,7 +92,12 @@ object SourceVerificationHelp {
         }
 
         var waitUserInput = false
+        val deadlineNanos = System.nanoTime() + VERIFICATION_WAIT_TIMEOUT_MS * 1_000_000L
         while (getResult(source.getKey()) == null) {
+            if (System.nanoTime() >= deadlineNanos) {
+                clearResult(source.getKey())
+                throw NoStackTraceException("验证码等待超时")
+            }
             if (!waitUserInput && html == null) {
                 AppLog.putDebug("等待返回验证结果...")
                 waitUserInput = true
@@ -105,6 +124,10 @@ object SourceVerificationHelp {
     ) {
         source ?: throw NoStackTraceException("startBrowser parameter source cannot be null")
         require(url.length < 64 * 1024) { "startBrowser parameter url too long" }
+        if (shouldSkipVerification()) {
+            AppLog.putDebug("搜索期间已阻止书源「${source.getTag()}」打开验证页面")
+            return
+        }
         if (isBrowserBlocked) {
             notifyBrowserBlocked(source)
             return

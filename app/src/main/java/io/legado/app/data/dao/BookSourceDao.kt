@@ -10,6 +10,7 @@ import androidx.room.Update
 import io.legado.app.constant.AppPattern
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.BookSourcePart
+import io.legado.app.data.entities.BookSourceStamp
 import io.legado.app.utils.cnCompare
 import io.legado.app.utils.splitNotBlank
 import kotlinx.coroutines.Dispatchers.IO
@@ -282,6 +283,28 @@ interface BookSourceDao {
 
     @Query("select count(*) from book_sources")
     fun allCount(): Int
+
+    /**
+     * 分页读取整表，供大批量导出使用。
+     *
+     * 两万条书源一次性 `select *` 会把整表实体都留在内存里，导出时再叠加一份序列化结果，
+     * 低内存设备必然 OOM。分页之后内存占用只和一页的大小有关。
+     */
+    @Query("select * from book_sources order by customOrder asc limit :limit offset :offset")
+    fun page(limit: Int, offset: Int): List<BookSource>
+
+    /**
+     * 按主键批量读取。
+     *
+     * 调用方负责把参数分片：SQLite 一条语句的变量上限是 999，两万个 url 直接拼进来会抛
+     * `too many SQL variables`。
+     */
+    @Query("select * from book_sources where bookSourceUrl in (:urls) order by customOrder asc")
+    fun getByUrls(urls: List<String>): List<BookSource>
+
+    /** 只取比对需要的两列，避免导入时把旧书源实体整份读进内存。 */
+    @Query("select bookSourceUrl, lastUpdateTime from book_sources")
+    fun allStamps(): List<BookSourceStamp>
 
     @Query("SELECT EXISTS(select 1 from book_sources where bookSourceUrl = :key)")
     fun has(key: String): Boolean

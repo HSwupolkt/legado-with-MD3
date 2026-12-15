@@ -5,9 +5,11 @@ import io.legado.app.data.entities.BookSource
 import io.legado.app.domain.gateway.OtherSettingsGateway
 import io.legado.app.domain.model.settings.OtherSettings
 import io.legado.app.exception.NoStackTraceException
+import io.legado.app.help.search.SearchGuard
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import org.junit.After
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -41,6 +43,34 @@ class SourceVerificationHelpTest {
 
     @After
     fun tearDown() = stopKoin()
+
+    @Test
+    fun `search skips verification by default`() {
+        gateway.state = OtherSettings()
+        SearchGuard.enterSearch()
+        try {
+            assertTrue(SourceVerificationHelp.shouldSkipVerification())
+        } finally {
+            SearchGuard.exitSearch()
+        }
+    }
+
+    @Test
+    fun `search does not skip verification when the option is disabled`() {
+        gateway.state = OtherSettings(skipVerificationDuringSearch = false)
+        SearchGuard.enterSearch()
+        try {
+            assertFalse(SourceVerificationHelp.shouldSkipVerification())
+        } finally {
+            SearchGuard.exitSearch()
+        }
+    }
+
+    @Test
+    fun `verification is not skipped outside search even when the option is enabled`() {
+        gateway.state = OtherSettings(skipVerificationDuringSearch = true)
+        assertFalse(SourceVerificationHelp.shouldSkipVerification())
+    }
 
     @Test
     fun `blocked startBrowser does not start the browser activity`() {

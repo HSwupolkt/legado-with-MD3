@@ -342,6 +342,7 @@ interface JsExtensions : JsEncodeUtils {
 
     fun startBrowser(url: String, title: String, html: String?) {
         rhinoContext.ensureActive()
+        if (SourceVerificationHelp.shouldSkipVerification()) return
         SourceVerificationHelp.startBrowser(getSource(), url, title, html = html)
     }
 
@@ -363,6 +364,9 @@ interface JsExtensions : JsEncodeUtils {
         html: String?
     ): StrResponse {
         rhinoContext.ensureActive()
+        if (SourceVerificationHelp.shouldSkipVerification()) {
+            throw NoStackTraceException("搜索期间已跳过验证码")
+        }
         val pair = SourceVerificationHelp.getVerificationResult(
             getSource(), url, title, true, refetchAfterSuccess, html
         )
@@ -375,6 +379,9 @@ interface JsExtensions : JsEncodeUtils {
      */
     fun getVerificationCode(imageUrl: String): String {
         rhinoContext.ensureActive()
+        if (SourceVerificationHelp.shouldSkipVerification()) {
+            throw NoStackTraceException("搜索期间已跳过验证码")
+        }
         return SourceVerificationHelp.getVerificationResult(getSource(), imageUrl, "", false).second
     }
 

@@ -455,11 +455,14 @@
     <string name="book_source_check_item_cancelled">校验已取消</string>
     <string name="book_source_check_default_keyword">我的</string>
     <string name="book_source_import_success">导入完成</string>
+    <string name="book_source_import_success_count">导入完成：共 %1$d 条书源</string>
     <string name="book_source_import_failed">导入失败</string>
     <string name="book_source_invalid_source">不是书源</string>
     <string name="book_source_export_open_failed">无法打开导出文件</string>
     <string name="book_source_export_failed">导出失败：%1$s</string>
+    <string name="book_source_export_success_count">导出完成：共 %1$d 条书源</string>
     <string name="book_source_upload_success">上传成功：%1$s</string>
+    <string name="book_source_upload_success_count">上传成功：共 %1$d 条书源，链接：%2$s</string>
     <string name="book_source_upload_failed">上传失败：%1$s</string>
     <string name="progress_show">%1$s      进度 %2$d/%3$d</string>
     <string name="tts_fix">请安装并选择中文 TTS！</string>
@@ -1487,6 +1490,8 @@
     <string name="block_source_browser">阻止书源打开内置浏览器</string>
     <string name="block_source_browser_summary">开启后，书源无法通过 java.startBrowser 等接口弹出内置浏览器，等待网页结果的调用会直接报错</string>
     <string name="block_source_browser_error">已阻止书源打开内置浏览器</string>
+    <string name="skip_verification_during_search">搜索期间屏蔽验证码</string>
+    <string name="skip_verification_during_search_summary">开启后，搜索遇到图片或网页验证码会直接跳过该书源并继续搜索；关闭则恢复搜索中弹验证码</string>
     <string name="source_tab_list">列表</string>
     <string name="source_tab_web_view">网页</string>
     <string name="layout_type">布局</string>

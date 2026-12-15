@@ -142,6 +142,7 @@ object SettingsSearchCatalog {
         SettingsSearchItem("other.web_port_title", SettingsSearchPage.Other, R.string.web_port_title, groupIndex = 0, groupTitleRes = R.string.other_setting),
         SettingsSearchItem("other.clear_webview_data", SettingsSearchPage.Other, R.string.clear_webview_data, groupIndex = 0, groupTitleRes = R.string.other_setting, descriptionRes = R.string.clear_webview_data_summary),
         SettingsSearchItem("other.block_source_browser", SettingsSearchPage.Other, R.string.block_source_browser, groupIndex = 0, groupTitleRes = R.string.other_setting, descriptionRes = R.string.block_source_browser_summary),
+        SettingsSearchItem("other.skip_verification_during_search", SettingsSearchPage.Other, R.string.skip_verification_during_search, groupIndex = 0, groupTitleRes = R.string.other_setting, descriptionRes = R.string.skip_verification_during_search_summary),
         SettingsSearchItem("other.add_to_text_context_menu_t", SettingsSearchPage.Other, R.string.add_to_text_context_menu_t, groupIndex = 0, groupTitleRes = R.string.other_setting, descriptionRes = R.string.add_to_text_context_menu_s),
         SettingsSearchItem("other.record_log", SettingsSearchPage.Other, R.string.record_log, groupIndex = 0, groupTitleRes = R.string.other_setting, descriptionRes = R.string.record_debug_log),
         SettingsSearchItem("other.record_heap_dump_t", SettingsSearchPage.Other, R.string.record_heap_dump_t, groupIndex = 0, groupTitleRes = R.string.other_setting, descriptionRes = R.string.record_heap_dump_s),

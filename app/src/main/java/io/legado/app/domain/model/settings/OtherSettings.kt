@@ -29,4 +29,5 @@ data class OtherSettings(
     val importKeepEnable: Boolean = false,
     val fontSort: Int = 0,
     val blockSourceBrowser: Boolean = false,
+    val skipVerificationDuringSearch: Boolean = true,
 )

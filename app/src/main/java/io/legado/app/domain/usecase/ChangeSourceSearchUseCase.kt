@@ -11,6 +11,7 @@ import io.legado.app.domain.model.settings.ChangeSourceSettings
 import io.legado.app.help.book.BookHelp
 import io.legado.app.help.book.ContentProcessor
 import io.legado.app.help.book.releaseHtmlData
+import io.legado.app.help.search.SearchGuard
 import io.legado.app.help.source.SourceHelp
 import io.legado.app.model.webBook.WebBook
 import io.legado.app.ui.book.changesource.ObservableSourceConfig
@@ -71,51 +72,59 @@ class ChangeSourceSearchUseCase(
 
         var processedSources = 0
         var resultCount = 0
-        val concurrency = downloadCacheSettingsGateway.currentSettings.threadCount.coerceAtLeast(1)
+        val concurrency = SearchGuard.effectiveConcurrency(
+            downloadCacheSettingsGateway.currentSettings.threadCount,
+            totalSources,
+        )
 
-        bookSourceParts.asFlow()
-            .mapNotNull { it.getBookSource() }
-            .flatMapMerge(concurrency) { source ->
-                flow {
-                    val books = try {
-                        withTimeout(60000L) {
-                            searchSource(
-                                source, name, author, oldBook, fromReadBookActivity,
-                                contentProcessor,
-                                settings,
-                            )
+        SearchGuard.enterSearch()
+        try {
+            bookSourceParts.asFlow()
+                .mapNotNull { it.getBookSource() }
+                .flatMapMerge(concurrency) { source ->
+                    flow {
+                        val books = try {
+                            withTimeout(60000L) {
+                                searchSource(
+                                    source, name, author, oldBook, fromReadBookActivity,
+                                    contentProcessor,
+                                    settings,
+                                )
+                            }
+                        } catch (_: Throwable) {
+                            currentCoroutineContext().ensureActive()
+                            emptyList()
                         }
-                    } catch (_: Throwable) {
-                        currentCoroutineContext().ensureActive()
-                        emptyList()
+                        emit(ChangeSourceResult(source, books))
+                    }.flowOn(Dispatchers.IO)
+                }
+                .collect { result ->
+                    currentCoroutineContext().ensureActive()
+                    result.books.forEach { loadedBook ->
+                        resultCount++
+                        emit(
+                            ChangeSourceSearchEvent.Result(
+                                searchBook = loadedBook.searchBook,
+                                book = loadedBook.book,
+                                toc = loadedBook.toc,
+                            )
+                        )
                     }
-                    emit(ChangeSourceResult(source, books))
-                }.flowOn(Dispatchers.IO)
-            }
-            .collect { result ->
-                currentCoroutineContext().ensureActive()
-                result.books.forEach { loadedBook ->
-                    resultCount++
+                    processedSources++
                     emit(
-                        ChangeSourceSearchEvent.Result(
-                            searchBook = loadedBook.searchBook,
-                            book = loadedBook.book,
-                            toc = loadedBook.toc,
+                        ChangeSourceSearchEvent.Progress(
+                            processedSources = processedSources,
+                            totalSources = totalSources,
+                            resultCount = resultCount,
+                            sourceName = result.source.bookSourceName,
                         )
                     )
                 }
-                processedSources++
-                emit(
-                    ChangeSourceSearchEvent.Progress(
-                        processedSources = processedSources,
-                        totalSources = totalSources,
-                        resultCount = resultCount,
-                        sourceName = result.source.bookSourceName,
-                    )
-                )
-            }
 
-        emit(ChangeSourceSearchEvent.Finished(isEmpty = resultCount == 0))
+            emit(ChangeSourceSearchEvent.Finished(isEmpty = resultCount == 0))
+        } finally {
+            SearchGuard.exitSearch()
+        }
     }.flowOn(Dispatchers.IO)
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -127,60 +136,68 @@ class ChangeSourceSearchUseCase(
         val contentProcessor = ContentProcessor.get(oldBook)
         val settings = changeSourceSettingsGateway.currentSettings
         val totalBooks = books.size
-        val concurrency = downloadCacheSettingsGateway.currentSettings.threadCount.coerceAtLeast(1)
+        val concurrency = SearchGuard.effectiveConcurrency(
+            downloadCacheSettingsGateway.currentSettings.threadCount,
+            totalBooks,
+        )
         var processedBooks = 0
         var resultCount = 0
 
         emit(ChangeSourceSearchEvent.Started(totalBooks))
 
-        books.asFlow()
-            .flatMapMerge(concurrency) { searchBook ->
-                flow {
-                    val loadedBook = try {
-                        gateway.getBookSource(searchBook.origin)?.let { source ->
-                            withTimeout(60000L) {
-                                loadBookInfo(
-                                    source = source,
-                                    book = searchBook.toBook(),
-                                    loadToc = settings.loadToc,
-                                    loadWordCount = settings.loadWordCount,
-                                    oldBook = oldBook,
-                                    fromReadBookActivity = fromReadBookActivity,
-                                    contentProcessor = contentProcessor,
-                                )
+        SearchGuard.enterSearch()
+        try {
+            books.asFlow()
+                .flatMapMerge(concurrency) { searchBook ->
+                    flow {
+                        val loadedBook = try {
+                            gateway.getBookSource(searchBook.origin)?.let { source ->
+                                withTimeout(60000L) {
+                                    loadBookInfo(
+                                        source = source,
+                                        book = searchBook.toBook(),
+                                        loadToc = settings.loadToc,
+                                        loadWordCount = settings.loadWordCount,
+                                        oldBook = oldBook,
+                                        fromReadBookActivity = fromReadBookActivity,
+                                        contentProcessor = contentProcessor,
+                                    )
+                                }
                             }
+                        } catch (_: Throwable) {
+                            currentCoroutineContext().ensureActive()
+                            null
                         }
-                    } catch (_: Throwable) {
-                        currentCoroutineContext().ensureActive()
-                        null
+                        emit(ChangeSourceRefreshResult(searchBook.originName, loadedBook))
+                    }.flowOn(Dispatchers.IO)
+                }
+                .collect { result ->
+                    currentCoroutineContext().ensureActive()
+                    result.loadedBook?.let { loadedBook ->
+                        resultCount++
+                        emit(
+                            ChangeSourceSearchEvent.Result(
+                                searchBook = loadedBook.searchBook,
+                                book = loadedBook.book,
+                                toc = loadedBook.toc,
+                            )
+                        )
                     }
-                    emit(ChangeSourceRefreshResult(searchBook.originName, loadedBook))
-                }.flowOn(Dispatchers.IO)
-            }
-            .collect { result ->
-                currentCoroutineContext().ensureActive()
-                result.loadedBook?.let { loadedBook ->
-                    resultCount++
+                    processedBooks++
                     emit(
-                        ChangeSourceSearchEvent.Result(
-                            searchBook = loadedBook.searchBook,
-                            book = loadedBook.book,
-                            toc = loadedBook.toc,
+                        ChangeSourceSearchEvent.Progress(
+                            processedSources = processedBooks,
+                            totalSources = totalBooks,
+                            resultCount = resultCount,
+                            sourceName = result.sourceName,
                         )
                     )
                 }
-                processedBooks++
-                emit(
-                    ChangeSourceSearchEvent.Progress(
-                        processedSources = processedBooks,
-                        totalSources = totalBooks,
-                        resultCount = resultCount,
-                        sourceName = result.sourceName,
-                    )
-                )
-            }
 
-        emit(ChangeSourceSearchEvent.Finished(isEmpty = resultCount == 0))
+            emit(ChangeSourceSearchEvent.Finished(isEmpty = resultCount == 0))
+        } finally {
+            SearchGuard.exitSearch()
+        }
     }.flowOn(Dispatchers.IO)
 
     private data class ChangeSourceResult(

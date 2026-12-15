@@ -140,6 +140,35 @@ object SourceHelp {
         }
     }
 
+    /**
+     * 分批导入书源。
+     *
+     * 两万条书源会被调用方拆成几十批：每批只把这一批的实体交给 Room，上一批的临时对象
+     * 可以立刻被回收。排序号整理不能跟着每批做——每次都要扫全表的 max/min/重复值，
+     * 几十批就是几十次全表扫描，因此由调用方在最后一并触发 [adjustSortNumber]。
+     *
+     * @return 实际入库的条数（18+ 网址会被拦掉）
+     */
+    fun insertBookSources(bookSources: List<BookSource>, adjustOrder: Boolean = true): Int {
+        if (bookSources.isEmpty()) return 0
+        val allowed = bookSources.filterNot { source ->
+            is18Plus(source.bookSourceUrl).also { plus ->
+                if (plus) {
+                    appCtx.toastOnUi("${source.bookSourceName}是18+网址,禁止导入.")
+                }
+            }
+        }
+        if (allowed.isEmpty()) {
+            if (adjustOrder) Coroutine.async { adjustSortNumber() }
+            return 0
+        }
+        appDb.bookSourceDao.insert(*allowed.toTypedArray())
+        if (adjustOrder) {
+            Coroutine.async { adjustSortNumber() }
+        }
+        return allowed.size
+    }
+
     private fun is18Plus(url: String?): Boolean {
         if (list18Plus.isEmpty()) {
             return false

@@ -384,11 +384,14 @@
     <string name="book_source_check_item_cancelled">校驗已取消</string>
     <string name="book_source_check_default_keyword">我的</string>
     <string name="book_source_import_success">匯入完成</string>
+    <string name="book_source_import_success_count">匯入完成：共 %1$d 條書源</string>
     <string name="book_source_import_failed">匯入失敗</string>
     <string name="book_source_invalid_source">不是書源</string>
     <string name="book_source_export_open_failed">無法開啟匯出檔案</string>
     <string name="book_source_export_failed">匯出失敗：%1$s</string>
+    <string name="book_source_export_success_count">匯出完成：共 %1$d 條書源</string>
     <string name="book_source_upload_success">上傳成功：%1$s</string>
+    <string name="book_source_upload_success_count">上傳成功：共 %1$d 條書源，連結：%2$s</string>
     <string name="book_source_upload_failed">上傳失敗：%1$s</string>
     <string name="progress_show">%1$s      進度 %2$d/%3$d</string>
     <string name="tts_fix">請安裝並選擇中文TTS！</string>
@@ -1286,6 +1289,8 @@
     <string name="block_source_browser">阻止書源開啟內建瀏覽器</string>
     <string name="block_source_browser_summary">開啟後，書源無法透過 java.startBrowser 等介面彈出內建瀏覽器，等待網頁結果的呼叫會直接報錯</string>
     <string name="block_source_browser_error">已阻止書源開啟內建瀏覽器</string>
+    <string name="skip_verification_during_search">搜尋期間封鎖驗證碼</string>
+    <string name="skip_verification_during_search_summary">開啟後，搜尋遇到圖片或網頁驗證碼會直接跳過該書源並繼續搜尋；關閉則恢復搜尋中彈驗證碼</string>
     <string name="source_tab_list">列表</string>
     <string name="source_tab_web_view">網頁</string>
     <string name="layout_type">布局</string>

@@ -3,6 +3,7 @@ package io.legado.app.data.repository
 import io.legado.app.data.dao.BookSourceDao
 import io.legado.app.data.entities.BookSource
 import io.legado.app.data.entities.BookSourcePart
+import io.legado.app.data.entities.BookSourceStamp
 import io.legado.app.help.source.SourceHelp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -178,6 +179,31 @@ class BookSourceRepository(private val bookSourceDao: BookSourceDao) {
         bookSourceDao.all
     }
 
+    /**
+     * 分页读取整表，供大批量导出使用。
+     *
+     * 导出口径要求「整表」或「选中的若干条」，无论哪种都不该把两万条实体一次读进内存。
+     */
+    suspend fun getPage(limit: Int, offset: Int): List<BookSource> = withContext(Dispatchers.IO) {
+        bookSourceDao.page(limit, offset)
+    }
+
+    /**
+     * 按主键批量读取，内部按 [IN_QUERY_CHUNK] 分片。
+     *
+     * SQLite 一条语句最多 999 个变量，两万个 url 直接传进去会抛 `too many SQL variables`。
+     */
+    suspend fun getByUrls(urls: Collection<String>): List<BookSource> =
+        withContext(Dispatchers.IO) {
+            if (urls.isEmpty()) return@withContext emptyList()
+            urls.chunked(IN_QUERY_CHUNK).flatMap { bookSourceDao.getByUrls(it) }
+        }
+
+    /** 只取主键与更新时间，用于大批量导入时判断新增 / 更新 / 已有。 */
+    suspend fun getAllStamps(): List<BookSourceStamp> = withContext(Dispatchers.IO) {
+        bookSourceDao.allStamps()
+    }
+
     suspend fun getAllEnabled(): List<BookSource> = withContext(Dispatchers.IO) {
         bookSourceDao.allEnabled
     }
@@ -224,5 +250,10 @@ class BookSourceRepository(private val bookSourceDao: BookSourceDao) {
 
     suspend fun insert(source: BookSource) = withContext(Dispatchers.IO) {
         bookSourceDao.insert(source)
+    }
+
+    companion object {
+        /** `in (...)` 分片大小：远低于 SQLite 的 999 变量上限，两万条也只拆成几十次查询。 */
+        const val IN_QUERY_CHUNK = 500
     }
 }

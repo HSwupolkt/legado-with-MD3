@@ -253,14 +253,25 @@ fun OtherConfigScreen(
                     )
                 }
 
-                    SearchableSetting("other.block_source_browser") {
-                        SwitchSettingItem(
-                            title = stringResource(R.string.block_source_browser),
-                            description = stringResource(R.string.block_source_browser_summary),
-                            checked = state.blockSourceBrowser,
-                            onCheckedChange = { onIntent(OtherConfigIntent.BlockSourceBrowserChanged(it)) }
-                        )
-                    }
+                SearchableSetting("other.block_source_browser") {
+                    SwitchSettingItem(
+                        title = stringResource(R.string.block_source_browser),
+                        description = stringResource(R.string.block_source_browser_summary),
+                        checked = state.blockSourceBrowser,
+                        onCheckedChange = { onIntent(OtherConfigIntent.BlockSourceBrowserChanged(it)) }
+                    )
+                }
+
+                SearchableSetting("other.skip_verification_during_search") {
+                    SwitchSettingItem(
+                        title = stringResource(R.string.skip_verification_during_search),
+                        description = stringResource(R.string.skip_verification_during_search_summary),
+                        checked = state.skipVerificationDuringSearch,
+                        onCheckedChange = {
+                            onIntent(OtherConfigIntent.SkipVerificationDuringSearchChanged(it))
+                        }
+                    )
+                }
 
                 SearchableSetting("other.add_to_text_context_menu_t") {
                     SwitchSettingItem(

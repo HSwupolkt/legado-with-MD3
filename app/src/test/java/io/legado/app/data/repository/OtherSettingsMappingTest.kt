@@ -9,7 +9,7 @@ import org.junit.Test
 class OtherSettingsMappingTest {
 
     @Test
-    fun `其他设置 27 键写读映射逐字段对应`() {
+    fun `其他设置 28 键写读映射逐字段对应`() {
         otherMappingSamples().forEach { expected ->
             assertEquals(expected.expectedPrefMap(), expected.toPrefMap())
             assertEquals(expected, expected.expectedPrefMap().toTestPreferences().toOtherSettings())
@@ -69,6 +69,7 @@ private fun otherMappingSamples(): List<OtherSettings> {
         base.copy(importKeepGroup = true),
         base.copy(importKeepEnable = true),
         base.copy(blockSourceBrowser = true),
+        base.copy(skipVerificationDuringSearch = false),
     )
 }
 
@@ -100,4 +101,5 @@ private fun OtherSettings.expectedPrefMap(): Map<String, Any?> = mapOf(
     PreferKey.importKeepEnable to importKeepEnable,
     PreferKey.fontSort to fontSort,
     PreferKey.blockSourceBrowser to blockSourceBrowser,
+    PreferKey.skipVerificationDuringSearch to skipVerificationDuringSearch,
 )

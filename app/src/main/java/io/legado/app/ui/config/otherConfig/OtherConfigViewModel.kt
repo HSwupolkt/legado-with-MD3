@@ -114,6 +114,8 @@ class OtherConfigViewModel(
                 updateOtherSetting { it.copy(webServiceWakeLock = intent.value) }
             is OtherConfigIntent.BlockSourceBrowserChanged ->
                 updateOtherSetting { it.copy(blockSourceBrowser = intent.value) }
+            is OtherConfigIntent.SkipVerificationDuringSearchChanged ->
+                updateOtherSetting { it.copy(skipVerificationDuringSearch = intent.value) }
             is OtherConfigIntent.SourceEditMaxLineChanged ->
                 updateOtherSetting { it.copy(sourceEditMaxLine = intent.value) }
             is OtherConfigIntent.WebPortChanged -> {
@@ -357,6 +359,7 @@ private fun OtherSettings.toUiState(current: OtherConfigUiState): OtherConfigUiS
         showAddToShelfAlert = showAddToShelfAlert,
         webServiceWakeLock = webServiceWakeLock,
         blockSourceBrowser = blockSourceBrowser,
+        skipVerificationDuringSearch = skipVerificationDuringSearch,
         sourceEditMaxLine = sourceEditMaxLine,
         webPort = webPort,
         processText = processText,
