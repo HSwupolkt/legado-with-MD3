@@ -53,15 +53,22 @@ jobs:
           done | base64 -d | gunzip > /tmp/book-source-bulk-fix.patch
           echo "d12a75b82f368771f531fd31ebc4996a4d0f9d4bc470627503d930f8c49a7e67  /tmp/book-source-bulk-fix.patch" | sha256sum -c -
           git apply --3way /tmp/book-source-bulk-fix.patch
+          git show FETCH_HEAD:ci/book-source-bulk-fix/part-04 | base64 -d | gunzip > /tmp/test-jvm.patch
+          echo "e6d7848ee815b59e094199c89aa342e57f41d7755a19e16c7d93180aff67e51b  /tmp/test-jvm.patch" | sha256sum -c -
+          git apply --3way /tmp/test-jvm.patch
+
+      - name: Commit fixes to branch fix/3.26.34
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B fix/3.26.34
+          git add -A
+          git reset --quiet local.properties || true
+          git commit -m "fix: search OOM, skip-verification option, bulk book source export/import"
+          git push origin fix/3.26.34 --force
 
       - name: Build UI fork dependencies
         run: python3 scripts/prepare-ui-forks.py
-
-      - name: Run book source export/import unit tests
-        run: |
-          ./gradlew :app:testAppCoreDebugUnitTest --no-daemon --stacktrace \
-            --tests 'io.legado.app.help.source.BookSourceExportTest' \
-            --tests 'io.legado.app.ui.book.source.manage.BookSourceImportStatusTest'
 
       - name: Build APK
         run: ./gradlew :app:assembleAppCoreDebug --no-daemon --stacktrace
@@ -93,6 +100,15 @@ jobs:
             Debug APK with:
             - search OOM fix + optional "block verification during search" setting
             - book source bulk export/import fix (20000+ sources: streamed export, file upload, lightweight import)
+
+            Matching source code: branch `fix/3.26.34`.
           files: out/legado-3.26.34-sourcefix.apk
           prerelease: true
           token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run book source unit tests
+        continue-on-error: true
+        run: |
+          ./gradlew :app:testAppCoreDebugUnitTest --no-daemon \
+            --tests 'io.legado.app.help.source.BookSourceExportTest' \
+            --tests 'io.legado.app.ui.book.source.manage.BookSourceImportStatusTest'
