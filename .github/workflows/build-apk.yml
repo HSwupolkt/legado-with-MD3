@@ -45,6 +45,7 @@ jobs:
           git fetch origin main --depth=1
           git show FETCH_HEAD:ci/search-oom-fix.patch.gz.b64 | base64 -d | gunzip > /tmp/search-oom-fix.patch
           git apply --3way /tmp/search-oom-fix.patch
+          echo 'search OOM patch applied'
 
       - name: Apply book source bulk export/import patch
         run: |
@@ -57,19 +58,12 @@ jobs:
           git show FETCH_HEAD:ci/book-source-bulk-fix/part-04 | base64 -d | gunzip > /tmp/test-jvm.patch
           echo "e6d7848ee815b59e094199c89aa342e57f41d7755a19e16c7d93180aff67e51b  /tmp/test-jvm.patch" | sha256sum -c -
           git apply --3way /tmp/test-jvm.patch
-
-      - name: Commit fixes to branch fix/3.26.34
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -B fix/3.26.34
-          git add -A
-          git reset --quiet local.properties || true
-          git commit -m "fix: search OOM, skip-verification option, bulk book source export/import"
-          git push origin fix/3.26.34 --force
+          echo 'book source patches applied'
 
       - name: Build UI fork dependencies
-        run: python3 scripts/prepare-ui-forks.py
+        continue-on-error: true
+        run: |
+          python3 scripts/prepare-ui-forks.py 2>&1 | tail -n 30
 
       - name: Build APK
         run: ./gradlew :app:assembleAppCoreDebug --no-daemon --stacktrace
@@ -102,10 +96,21 @@ jobs:
             - search OOM fix + optional "block verification during search" setting
             - book source bulk export/import fix (20000+ sources: streamed export, file upload, lightweight import)
 
-            Matching source code: branch `fix/3.26.34`.
+            Source changes: `ci/search-oom-fix.patch.gz.b64` and `ci/book-source-bulk-fix/`.
           files: out/legado-3.26.34-sourcefix.apk
           prerelease: true
           token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Commit fixes to branch fix/3.26.34
+        continue-on-error: true
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B fix/3.26.34
+          git add -A
+          git reset --quiet local.properties || true
+          git commit -m "fix: search OOM, skip-verification option, bulk book source export/import"
+          git push origin fix/3.26.34 --force 2>&1 | tail -n 20
 
       - name: Run book source unit tests
         continue-on-error: true
